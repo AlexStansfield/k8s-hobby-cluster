@@ -1,0 +1,104 @@
+# n8n on k3s, official chart (oci://ghcr.io/n8n-io/n8n-helm-chart/n8n).
+#
+# Chart 2.1.0 runs n8n 3.5.5. History: the 8gears chart (n8n 1.122.4) until
+# 2026-12-19, then official chart 1.22.1 (n8n 2.50.8), then this. The 3.x
+# database change is one-way: going back means restoring a pg_dump taken on 2.x.
+#
+#   helm upgrade n8n oci://ghcr.io/n8n-io/n8n-helm-chart/n8n --version 2.1.0 \
+#     -n ai-assistant -f helm/n8n/n8n-values.yaml
+#
+# Secrets (created by hand, not in this repo):
+#   n8n-core-secrets  N8N_ENCRYPTION_KEY, N8N_RUNNERS_AUTH_TOKEN, plus
+#                     N8N_HOST / N8N_PORT / N8N_PROTOCOL (only chart 1.x
+#                     reads these; keep them while a rollback is possible).
+#                     The encryption key was copied from the old pod's
+#                     ~/.n8n/config on 2026-12-19. Losing it makes every stored
+#                     credential unreadable.
+#   postgres-secret   postgres-password (shared ai-assistant Postgres)
+
+secretRefs:
+  existingSecret: n8n-core-secrets
+
+taskRunners:
+  authToken:
+    existingSecret: n8n-core-secrets
+    existingSecretKey: N8N_RUNNERS_AUTH_TOKEN
+
+database:
+  type: postgresdb
+  host: postgres
+  port: 5432
+  database: n8n
+  user: ai_assistant
+  passwordSecret:
+    name: postgres-secret
+    key: postgres-password
+
+# Single pod: no queue mode, so no Redis.
+queueMode:
+  enabled: false
+redis:
+  enabled: false
+
+# Served at https://n8n.jinkies.net by nginx proxy manager on the pi, which
+# forwards to the MetalLB IP below on port 80.
+# Webhooks follow editor.url.
+editor:
+  url: https://n8n.jinkies.net
+
+# The chart uses service.port as the container port too, so it stays 5678.
+# A separate LoadBalancer keeps n8n on 192.168.2.46:80, which is what nginx
+# proxy manager forwards to.
+service:
+  type: ClusterIP
+  port: 5678
+
+extraObjects:
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: n8n-lb
+      annotations:
+        metallb.universe.tf/loadBalancerIPs: 192.168.2.46
+    spec:
+      type: LoadBalancer
+      selector:
+        app.kubernetes.io/name: n8n
+        app.kubernetes.io/instance: "{{ .Release.Name }}"
+        app.kubernetes.io/component: main
+      ports:
+        - name: http
+          port: 80
+          targetPort: http
+
+# The 8gears release kept ~/.n8n on an emptyDir. Use a real volume now.
+# Name the class: both local-path and longhorn are marked default.
+persistence:
+  enabled: true
+  storageClassName: longhorn
+  size: 2Gi
+
+config:
+  timezone: Asia/Bangkok
+
+env:
+  shared:
+    N8N_DIAGNOSTICS_ENABLED: "false"
+
+# Keep n8n off cluster-master. The master holds the k3s datastore, and it
+# stalled on disk I/O during the 2026-12-19 cutover.
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: DoesNotExist
+
+resources:
+  main:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 2Gi

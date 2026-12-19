@@ -1,17 +1,16 @@
 # n8n on k3s, official chart (oci://ghcr.io/n8n-io/n8n-helm-chart/n8n).
 #
-# Stage 1 of the move off the 8gears chart: official chart 1.22.1, which runs
-# n8n 2.x. Stage 2 is chart 2.x (n8n 3.x), using the chart's
-# scripts/migrate-values.sh. Do not skip stage 1: the n8n 2.x Migration Report
-# has to be cleared before 3.x, and the 3.x database change is one-way.
+# Chart 2.1.0 runs n8n 3.5.5. History: the 8gears chart (n8n 1.122.4) until
+# 2026-12-19, then official chart 1.22.1 (n8n 2.50.8), then this. The 3.x
+# database change is one-way: going back means restoring a pg_dump taken on 2.x.
 #
-#   helm install n8n oci://ghcr.io/n8n-io/n8n-helm-chart/n8n --version 1.22.1 \
+#   helm upgrade n8n oci://ghcr.io/n8n-io/n8n-helm-chart/n8n --version 2.1.0 \
 #     -n ai-assistant -f helm/n8n/n8n-values.yaml
 #
 # Secrets (created by hand, not in this repo):
 #   n8n-core-secrets  N8N_ENCRYPTION_KEY, N8N_RUNNERS_AUTH_TOKEN, plus
-#                     N8N_HOST / N8N_PORT / N8N_PROTOCOL (chart 1.x reads
-#                     them from this Secret; keep them for rollback after 2.x).
+#                     N8N_HOST / N8N_PORT / N8N_PROTOCOL (only chart 1.x
+#                     reads these; keep them while a rollback is possible).
 #                     The encryption key was copied from the old pod's
 #                     ~/.n8n/config on 2026-12-19. Losing it makes every stored
 #                     credential unreadable.
@@ -43,9 +42,8 @@ redis:
 
 # Served at https://n8n.jinkies.net by nginx proxy manager on the pi, which
 # forwards to the MetalLB IP below on port 80.
+# Webhooks follow editor.url.
 editor:
-  url: https://n8n.jinkies.net
-webhook:
   url: https://n8n.jinkies.net
 
 # The chart uses service.port as the container port too, so it stays 5678.
@@ -82,9 +80,10 @@ persistence:
 
 config:
   timezone: Asia/Bangkok
-  extraEnv:
-    - name: N8N_DIAGNOSTICS_ENABLED
-      value: "false"
+
+env:
+  shared:
+    N8N_DIAGNOSTICS_ENABLED: "false"
 
 # Keep n8n off cluster-master. The master holds the k3s datastore, and it
 # stalled on disk I/O during the 2026-12-19 cutover.
@@ -97,8 +96,9 @@ affinity:
               operator: DoesNotExist
 
 resources:
-  requests:
-    cpu: 100m
-    memory: 512Mi
-  limits:
-    memory: 2Gi
+  main:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 2Gi

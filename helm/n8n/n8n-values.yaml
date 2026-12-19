@@ -48,11 +48,30 @@ editor:
 webhook:
   url: https://n8n.jinkies.net
 
+# The chart uses service.port as the container port too, so it stays 5678.
+# A separate LoadBalancer keeps n8n on 192.168.2.46:80, which is what nginx
+# proxy manager forwards to.
 service:
-  type: LoadBalancer
-  port: 80
-  annotations:
-    metallb.universe.tf/loadBalancerIPs: 192.168.2.46
+  type: ClusterIP
+  port: 5678
+
+extraObjects:
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: n8n-lb
+      annotations:
+        metallb.universe.tf/loadBalancerIPs: 192.168.2.46
+    spec:
+      type: LoadBalancer
+      selector:
+        app.kubernetes.io/name: n8n
+        app.kubernetes.io/instance: "{{ .Release.Name }}"
+        app.kubernetes.io/component: main
+      ports:
+        - name: http
+          port: 80
+          targetPort: http
 
 # The 8gears release kept ~/.n8n on an emptyDir. Use a real volume now.
 # Name the class: both local-path and longhorn are marked default.
@@ -66,3 +85,20 @@ config:
   extraEnv:
     - name: N8N_DIAGNOSTICS_ENABLED
       value: "false"
+
+# Keep n8n off cluster-master. The master holds the k3s datastore, and it
+# stalled on disk I/O during the 2026-12-19 cutover.
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: DoesNotExist
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    memory: 2Gi
